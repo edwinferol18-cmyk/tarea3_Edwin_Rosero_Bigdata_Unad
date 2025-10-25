@@ -1,0 +1,205 @@
+# Importamos librerías necesarias
+from pyspark.sql import SparkSession, functions as F
+
+# Inicializa la sesión de Spark
+spark = SparkSession.builder.appName('Tarea3_Subsidios').getOrCreate()
+
+# Ruta del archivo CSV en HDFS
+file_path = 'hdfs://localhost:9000/Tarea3/subsidios_de_vivienda_asignados.csv'
+
+# Lee el archivo CSV
+df = (spark.read.format('csv')
+      .option('header', 'true')
+      .option('inferSchema', 'true')
+      .load(file_path))
+
+print("===== ESQUEMA ORIGINAL =====")
+df.printSchema()
+
+print("===== MUESTRA DE DATOS =====")
+df.show(5)
+
+# ===============================================
+# 1️⃣ LIMPIEZA DE DATOS
+# ===============================================
+
+# Eliminamos filas con valores nulos en columnas críticas
+df_clean = df.dropna(subset=["departamento", "municipio", "programa", "valor_asignado"])
+
+# Rellenar valores nulos de hogares con 0
+df_clean = df_clean.fillna({"hogares": 0})
+
+print("===== DATOS DESPUÉS DE LIMPIEZA =====")
+df_clean.show(5)
+
+# ===============================================
+# 2️⃣ RENOMBRAR COLUMNAS
+# ===============================================
+
+df_renamed = df_clean.withColumnRenamed("departamento", "Departamento") \
+    .withColumnRenamed("codigo_departamento", "Cod_Departamento") \
+    .withColumnRenamed("municipio", "Municipio") \
+    .withColumnRenamed("codigo_municipio", "Cod_Municipio") \
+    .withColumnRenamed("programa", "Programa") \
+    .withColumnRenamed("ano_asignacion", "Anio_Asignacion") \
+    .withColumnRenamed("estado_postulacion", "Estado_Postulacion") \
+    .withColumnRenamed("hogares", "Hogares") \
+    .withColumnRenamed("valor_asignado", "Valor_Asignado")
+
+# ===============================================
+# 3️⃣ NUEVAS COLUMNAS
+# ===============================================
+
+# Nueva columna: valor promedio por hogar
+df_final = df_renamed.withColumn("Valor_Promedio_Hogar",
+                                 F.when(F.col("Hogares") > 0,
+                                        F.col("Valor_Asignado") / F.col("Hogares"))
+                                 .otherwise(0))
+
+# Nueva columna: clasificación del valor asignado
+df_final = df_final.withColumn("Categoria_Valor",
+                               F.when(F.col("Valor_Asignado") < 10000000, "Bajo")
+                               .when((F.col("Valor_Asignado") >= 10000000) & (F.col("Valor_Asignado") < 50000000), "Medio")
+                               .otherwise("Alto"))
+
+print("===== COLUMNAS NUEVAS =====")
+df_final.select("Departamento", "Municipio", "Valor_Asignado", "Valor_Promedio_Hogar", "Categoria_Valor").show(5)
+
+# ===============================================
+# 4️⃣ EDA (ANÁLISIS EXPLORATORIO DE DATOS)
+# ===============================================
+
+print("===== ESTADÍSTICAS BÁSICAS =====")
+df_final.describe(["Valor_Asignado", "Hogares", "Valor_Promedio_Hogar"]).show()
+
+print("===== SUMA TOTAL DEL VALOR ASIGNADO =====")
+df_final.agg(F.sum("Valor_Asignado").alias("Suma_Total_Valor")).show()
+
+print("===== TOTAL DE HOGARES POR DEPARTAMENTO =====")
+df_final.groupBy("Departamento").agg(F.sum("Hogares").alias("Total_Hogares")).orderBy(F.desc("Total_Hogares")).show(10)
+
+print("===== VALOR PROMEDIO ASIGNADO POR PROGRAMA =====")
+df_final.groupBy("Programa").agg(F.avg("Valor_Asignado").alias("Promedio_Valor")).orderBy(F.desc("Promedio_Valor")).show(10)
+
+print("===== CONTEO DE ESTADOS DE POSTULACIÓN =====")
+df_final.groupBy("Estado_Postulacion").count().show()
+
+# ===============================================
+# 5️⃣ GUARDAR RESULTADO EN FORMATO PARQUET
+# ===============================================
+
+output_path = "hdfs://localhost:9000/Tarea3/resultado_tarea3"
+
+# Guardamos en formato Parquet (sobrescribe si ya existe)
+df_final.write.mode("overwrite").parquet(output_path)
+
+print(f"===== ARCHIVO GUARDADO EXITOSAMENTE EN: {output_path} =====")
+
+# ===============================================
+# FIN DEL SCRIPT
+# ===============================================
+
+/*
+
+
+
+
+
+
+
+
+  EXPLICACION DE USO DEL CODIGO: paso a paso de ejecucion de los comandos en las maquinas de ubuntu, hadoop y apache spark
+
+
+########################### PASO A PASO PUNTO 1 GUIA 3 #########################
+
+
+PROCESAMIENTO EN BATCH
+
+
+
+---------PASOS USUARIO VBOXUSER--------
+
+**abrir maquina virtual con el usuario vboxuser y clave bigdata
+
+**acceder por putty
+
+**comando de inicio repositorio maestro
+
+start-master.sh
+sudo ss -tunelp | grep 8080 
+
+
+**acceder a la url
+
+http://192.168.1.9:8080    ---la ip es variable
+
+
+**iniciar spark
+
+start-slave.sh spark://bigdata:7077
+
+
+**acceder a interfaz pyspark
+
+pyspark
+
+
+**acceder a la url de pyspark
+
+http://192.168.1.9:4040
+				 CTRL+D para salir del pyspark en putty
+
+
+
+
+
+
+---------PASOS USUARIO HADOOP--------
+
+
+**cambiar al usuario hadoop    su - hadoop 
+
+**start-all.sh
+
+**acceder al hadoop: http://192.168.1.9:9870
+
+**desde putty crear carpeta hdfs dfs -mkdir /Tarea3       ------validar si ya esta creada
+
+**descargamos archivo csv de elección desde la pagina: https://www.datos.gov.co/browse
+
+**lo insertamos por powershell del pc a la maquina hadoop
+scp C:\subsidios_de_vivienda_asignados.csv hadoop@192.168.1.9:/home/hadoop/
+
+**enviar el archivo de la ruta local de la maquina a la carpeta Tarea3 
+hdfs dfs -put /home/hadoop/subsidios_de_vivienda_asignados.csv /Tarea3
+
+**validar en la url y por comando:
+hdfs dfs -ls /Tarea3
+
+
+--- aquí debemos abrir otra sesión de putty con el usuario vboxuser y crear el archiv.py
+
+**nano tarea3_subsidios.py    ---aquí se inserta el código .py con las instrucciones
+
+**se guardan cambios y se ejecuta
+dar Crtl+O enter y luego Crtl+X para salir 
+para ejecutar el archivo ingresamos la siguiente instrucción:  
+python3 tarea3_subsidios.py
+
+**en la ruta debe reflejarse el archivo parquet de salida
+hdfs dfs -ls /Tarea3
+
+**para ver el resultado se debe acceder a pyspark desde el usuario o ventana de vboxuser
+pyspark
+
+**y después abrir el contenigo del archivo resultado
+df = spark.read.parquet("hdfs://localhost:9000/Tarea3/resultado_tarea3")
+df.show(20, truncate=False)
+
+
+
+**comando para sacar archivos de Ubuntu a Windows
+scp hadoop@192.168.1.9:/home/hadoop/resultado_tarea3.csv "C:\Users\" 
+
+
